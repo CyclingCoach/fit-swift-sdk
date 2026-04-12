@@ -41,7 +41,7 @@ public class InputStream {
         }
         
         let value:T =  subdata.withUnsafeBytes({
-            $0.load(as: T.self)
+            $0.loadUnaligned(as: T.self)
         })
         
         position += size
