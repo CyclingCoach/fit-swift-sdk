@@ -40,7 +40,7 @@ public class InputStream {
                     for i in 0..<size {
                         buf[i] = bytes[position + size - 1 - i]
                     }
-                    return buf.load(as: T.self)
+                    return buf.loadUnaligned(as: T.self)
                 }
             } else {
                 return bytes.loadUnaligned(fromByteOffset: position, as: T.self)
