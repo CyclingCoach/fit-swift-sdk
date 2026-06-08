@@ -1,0 +1,104 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Monday 9am UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Add upstream remote
+        run: git remote add upstream https://github.com/garmin/fit-swift-sdk.git
+
+      - name: Fetch upstream
+        run: git fetch upstream main
+
+      - name: Check for new upstream commits
+        id: check
+        run: |
+          LOCAL_SHA=$(git rev-parse origin/main)
+          # Find the merge-base to compare only upstream-owned commits
+          UPSTREAM_SHA=$(git rev-parse upstream/main)
+          if [ "$LOCAL_SHA" = "$UPSTREAM_SHA" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "No new upstream commits."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Upstream has new commits."
+          fi
+
+      - name: Preserve fork-only files
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          TMPDIR=$(mktemp -d)
+          cp -r .github/workflows/sync-upstream.yml "$TMPDIR/"
+          cp -r .github/workflows/run-tests-linux.yml "$TMPDIR/" 2>/dev/null || true
+          cp -r .github/scripts "$TMPDIR/" 2>/dev/null || true
+          echo "$TMPDIR" > /tmp/fork-files-dir
+
+      - name: Create sync branch from upstream
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          BRANCH="sync/upstream-$(date +%Y%m%d)"
+          echo "SYNC_BRANCH=$BRANCH" >> "$GITHUB_ENV"
+          git checkout -b "$BRANCH" upstream/main
+
+      - name: Restore fork-only files
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          TMPDIR=$(cat /tmp/fork-files-dir)
+          mkdir -p .github/workflows .github/scripts
+          cp "$TMPDIR/sync-upstream.yml" .github/workflows/
+          cp "$TMPDIR/run-tests-linux.yml" .github/workflows/ 2>/dev/null || true
+          cp -r "$TMPDIR/scripts/"* .github/scripts/ 2>/dev/null || true
+          chmod +x .github/scripts/*.sh
+
+      - name: Run misaligned-load patcher
+        if: steps.check.outputs.skip == 'false'
+        run: bash .github/scripts/fix-misaligned-load.sh
+
+      - name: Commit changes
+        if: steps.check.outputs.skip == 'false'
+        run: |
+          git add -A
+          git commit -m "Sync with upstream and apply loadUnaligned fixes"
+
+      - name: Push branch
+        if: steps.check.outputs.skip == 'false'
+        run: git push -u origin "$SYNC_BRANCH"
+
+      - name: Open pull request
+        if: steps.check.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh pr create \
+            --title "Sync with upstream $(date +%Y-%m-%d)" \
+            --body "$(cat <<'EOF'
+          ## Summary
+          - Synced to latest `garmin/fit-swift-sdk` main
+          - Applied `.loadUnaligned()` patches for Linux alignment safety
+          - Preserved fork-only workflows and scripts
+
+          Generated automatically by the sync-upstream workflow.
+          EOF
+          )" \
+            --base main \
+            --head "$SYNC_BRANCH"
