@@ -15,7 +15,7 @@ import Foundation
 extension ArraySlice {
     func toNumeric<T: Numeric>() -> T {
         return withUnsafeBytes {
-           $0.load(fromByteOffset: 0, as: T.self)
+           $0.loadUnaligned(fromByteOffset: 0, as: T.self)
         }
     }
 }
